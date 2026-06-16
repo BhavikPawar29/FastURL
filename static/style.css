@@ -38,3 +38,19 @@ button{
 button:hover{
     background:#7c82ff;
 }
+
+#toast{
+    position:fixed;
+    bottom:30px;
+    right:30px;
+
+    background:#10b981;
+
+    color:white;
+
+    padding:15px;
+
+    border-radius:10px;
+
+    display:none;
+}

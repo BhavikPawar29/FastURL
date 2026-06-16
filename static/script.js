@@ -15,7 +15,27 @@ async function shortenUrl() {
     const data = await response.json();
 
     document.getElementById("result").innerHTML =
-        `
-        <p>${data.short_url}</p>
-        `;
+    `
+    <p>${data.short_url}</p>
+
+    <button onclick="copyUrl('${data.short_url}')">
+        Copy
+    </button>
+    `;
+}
+
+function copyUrl(url){
+
+    navigator.clipboard.writeText(url);
+
+    const toast = document.getElementById("toast");
+
+    toast.style.display = "block";
+
+    setTimeout(() => {
+
+        toast.style.display = "none";
+
+    }, 2000);
+
 }

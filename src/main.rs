@@ -19,8 +19,9 @@ use serde::{
 use tower_http::services::ServeDir;
 
 use std::{
-    collections::HashMap,
+    collections::HashMap, 
     sync::{Arc, Mutex},
+    fs, 
 };
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -29,10 +30,11 @@ struct UrlEntry{
     clicks: u32,
 }
 
+type UrlsMap = HashMap<String, UrlEntry>;
 
 #[derive(Clone)]
 struct AppState{
-    urls: Arc<Mutex<HashMap<String, UrlEntry>>>,
+    urls: Arc<Mutex<UrlsMap>>,
 }
 
 
@@ -46,10 +48,22 @@ struct ShortenResponse{
     short_url: String,
 }
 
+fn load_urls()-> UrlsMap{
+    let data = fs::read_to_string("db.json").unwrap_or_default();
+
+    serde_json::from_str(&data).unwrap_or_default()
+}
+
+fn save_urls(urls: &UrlsMap){
+    let json = serde_json::to_string_pretty(urls).unwrap();
+
+    fs::write("db.json", json).unwrap();
+}
+
 #[tokio::main]
 async fn main(){
     let state = AppState {
-        urls: Arc::new(Mutex::new(HashMap::new())),
+        urls: Arc::new(Mutex::new(load_urls())),
     };
 
     let app = Router::new()
@@ -72,18 +86,18 @@ async fn shorten_url(State(state): State<AppState>, Json(payload): Json<ShortenR
     .map(char::from)
     .collect();
 
-    state
-    .urls
-    .lock()
-    .unwrap()
-    .insert(
-        code.clone(), 
-        UrlEntry { 
-            original_url: payload.url, 
-            clicks: 0, 
+    let mut urls = state.urls.lock().unwrap();
+
+    urls.insert(
+        code.clone(),
+        UrlEntry {
+        original_url: payload.url,
+        clicks: 0,
         }
     );
 
+    save_urls(&urls);
+    
     Json(
         ShortenResponse{
             short_url: format!("http://localhost:3000/r/{}", code),
@@ -96,7 +110,12 @@ async fn redirect_url(State(state): State<AppState>, Path(code): Path<String>) -
 
     if let Some(entry) = urls.get_mut(&code){
         entry.clicks += 1;
-        Redirect::temporary(&entry.original_url).into_response()
+
+        let original_url = entry.original_url.clone();
+
+        save_urls(&urls);
+
+        Redirect::temporary(&original_url).into_response()
     }
     else {
         (StatusCode::NOT_FOUND, "URL not found").into_response()
