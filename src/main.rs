@@ -22,7 +22,15 @@ use std::{
     collections::HashMap, 
     sync::{Arc, Mutex},
     fs, 
+    env,
 };
+
+use sqlx::{
+    PgPool,
+    query,
+    Row,
+};
+use dotenvy::dotenv;
 
 #[derive(Clone, Serialize, Deserialize)]
 struct UrlEntry{
@@ -35,6 +43,7 @@ type UrlsMap = HashMap<String, UrlEntry>;
 #[derive(Clone)]
 struct AppState{
     urls: Arc<Mutex<UrlsMap>>,
+    db:PgPool,
 }
 
 
@@ -49,6 +58,11 @@ struct ShortenResponse{
     short_url: String,
 }
 
+#[derive(Serialize)]
+struct ErrorReponse {
+    error: String,
+}
+
 fn load_urls()-> UrlsMap{
     let data = fs::read_to_string("db.json").unwrap_or_default();
 
@@ -61,15 +75,20 @@ fn save_urls(urls: &UrlsMap){
     fs::write("db.json", json).unwrap();
 }
 
-#[derive(Serialize)]
-struct ErrorReponse {
-    error: String,
-}
 
 #[tokio::main]
 async fn main(){
+
+    dotenv().ok();
+
+    let database_url = env::var("DATABASE_URL").expect("DATABASE_URL not set");
+
+    let db = PgPool::connect(&database_url).await.unwrap();
+    println!("Connected to PostgreSQL!");
+
     let state = AppState {
         urls: Arc::new(Mutex::new(load_urls())),
+        db,
     };
 
     let app = Router::new()
@@ -86,6 +105,7 @@ async fn main(){
     axum::serve(listener, app).await.unwrap();
 }
 async fn shorten_url(State(state): State<AppState>, Json(payload): Json<ShortenRequest>)-> impl IntoResponse{
+
     let code = match payload.alias {
         Some(alias) => alias,
 
@@ -96,6 +116,20 @@ async fn shorten_url(State(state): State<AppState>, Json(payload): Json<ShortenR
         .collect(),
     };
 
+    query(
+        "
+        INSERT INTO urls (
+            short_code,
+            original_url
+        )
+        VALUES ($1,$2)
+    "
+    )
+    .bind(&code)
+    .bind(&payload.url)
+    .execute(&state.db)
+    .await
+    .unwrap();
 
     let mut urls = state.urls.lock().unwrap();
 
@@ -129,19 +163,34 @@ async fn shorten_url(State(state): State<AppState>, Json(payload): Json<ShortenR
 }
 
 async fn redirect_url(State(state): State<AppState>, Path(code): Path<String>) -> impl IntoResponse {
-    let mut urls = state.urls.lock().unwrap();
+     
+     let row =
+    sqlx::query(
+    "
+    UPDATE urls
+    SET clicks = clicks + 1
+    WHERE short_code = $1
+    RETURNING original_url
+    "
+    )
+    .bind(&code)
+    .fetch_optional(&state.db)
+    .await
+    .unwrap();
 
-    if let Some(entry) = urls.get_mut(&code){
-        entry.clicks += 1;
-
-        let original_url = entry.original_url.clone();
-
-        save_urls(&urls);
+    if let Some(row) = row {
+        let original_url:String =
+            row.get("original_url");
 
         Redirect::temporary(&original_url).into_response()
     }
+       
     else {
-        (StatusCode::NOT_FOUND, "URL not found").into_response()
+        (
+            StatusCode::NOT_FOUND,
+            "URL not found"
+        ).into_response()
+
     }
 }
 
