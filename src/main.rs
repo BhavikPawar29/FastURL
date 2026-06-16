@@ -23,10 +23,16 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+#[derive(Clone, Serialize, Deserialize)]
+struct UrlEntry{
+    original_url: String,
+    clicks: u32,
+}
+
 
 #[derive(Clone)]
 struct AppState{
-    urls: Arc<Mutex<HashMap<String, String>>>,
+    urls: Arc<Mutex<HashMap<String, UrlEntry>>>,
 }
 
 
@@ -49,6 +55,7 @@ async fn main(){
     let app = Router::new()
     .route("/shorten", post(shorten_url))
     .route("/r/{code}", get(redirect_url))
+    .route("/stats/{code}", get(stats))
     .fallback_service(ServeDir::new("static"))
     .with_state(state);
 
@@ -69,7 +76,13 @@ async fn shorten_url(State(state): State<AppState>, Json(payload): Json<ShortenR
     .urls
     .lock()
     .unwrap()
-    .insert(code.clone(), payload.url);
+    .insert(
+        code.clone(), 
+        UrlEntry { 
+            original_url: payload.url, 
+            clicks: 0, 
+        }
+    );
 
     Json(
         ShortenResponse{
@@ -79,12 +92,29 @@ async fn shorten_url(State(state): State<AppState>, Json(payload): Json<ShortenR
 }
 
 async fn redirect_url(State(state): State<AppState>, Path(code): Path<String>) -> impl IntoResponse {
-    let urls = state.urls.lock().unwrap();
+    let mut urls = state.urls.lock().unwrap();
 
-    if let Some(url) = urls.get(&code){
-        Redirect::temporary(url).into_response()
+    if let Some(entry) = urls.get_mut(&code){
+        entry.clicks += 1;
+        Redirect::temporary(&entry.original_url).into_response()
     }
     else {
         (StatusCode::NOT_FOUND, "URL not found").into_response()
+    }
+}
+
+async fn stats(State(state): State<AppState>, Path(code): Path<String>)-> impl IntoResponse{
+
+    let urls = state.urls.lock().unwrap();
+
+    if let Some(entry) = urls.get(&code){
+        Json(entry.clone()).into_response()
+    }
+    else {
+         (
+            StatusCode::NOT_FOUND,
+            "Short code not found",
+        )
+            .into_response()
     }
 }
