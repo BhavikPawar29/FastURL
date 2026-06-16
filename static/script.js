@@ -2,17 +2,32 @@ async function shortenUrl() {
 
     const url = document.getElementById("urlInput").value;
 
+    const alias = document.getElementById("aliasInput").value;
+    
     const response = await fetch("/shorten", {
         method: "POST",
         headers: {
             "Content-Type": "application/json"
         },
+
         body: JSON.stringify({
-            url: url
+            url: url,
+            alias: alias === "" ? null : alias
         })
     });
 
     const data = await response.json();
+
+    if (!response.ok) {
+
+    document.getElementById("result").innerHTML = `
+        <p style="color:#ef4444">
+            ${data.error}
+        </p>
+    `;
+
+    return;
+}
 
     document.getElementById("result").innerHTML =
     `

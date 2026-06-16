@@ -41,6 +41,7 @@ struct AppState{
 #[derive(Deserialize)]
 struct ShortenRequest{
     url: String,
+    alias: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -58,6 +59,11 @@ fn save_urls(urls: &UrlsMap){
     let json = serde_json::to_string_pretty(urls).unwrap();
 
     fs::write("db.json", json).unwrap();
+}
+
+#[derive(Serialize)]
+struct ErrorReponse {
+    error: String,
 }
 
 #[tokio::main]
@@ -79,14 +85,31 @@ async fn main(){
 
     axum::serve(listener, app).await.unwrap();
 }
-async fn shorten_url(State(state): State<AppState>, Json(payload): Json<ShortenRequest>)-> Json<ShortenResponse>{
-    let code: String = rand::rng()
-    .sample_iter(&Alphanumeric)
-    .take(6)
-    .map(char::from)
-    .collect();
+async fn shorten_url(State(state): State<AppState>, Json(payload): Json<ShortenRequest>)-> impl IntoResponse{
+    let code = match payload.alias {
+        Some(alias) => alias,
+
+        None => rand::rng()
+        .sample_iter(&Alphanumeric)
+        .take(6)
+        .map(char::from)
+        .collect(),
+    };
+
 
     let mut urls = state.urls.lock().unwrap();
+
+    if urls.contains_key(&code) {
+        return (
+            StatusCode::CONFLICT,
+
+            Json(
+                ErrorReponse{
+                    error: "Alias already exists".to_string(),
+                }
+            )
+        ).into_response();
+    }
 
     urls.insert(
         code.clone(),
@@ -102,7 +125,7 @@ async fn shorten_url(State(state): State<AppState>, Json(payload): Json<ShortenR
         ShortenResponse{
             short_url: format!("http://localhost:3000/r/{}", code),
         }
-    )
+    ).into_response()
 }
 
 async fn redirect_url(State(state): State<AppState>, Path(code): Path<String>) -> impl IntoResponse {
